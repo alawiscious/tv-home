@@ -1,0 +1,5 @@
+server/.venv/
+server/config.local.json
+docs/preview-*.png
+__pycache__/
+*.log
