@@ -58,21 +58,67 @@
     box.appendChild(nowBox);
   }
 
+  // ---------- tides ----------
+  // The home server resolves the predictions (curve, turns); the only thing worked out here is
+  // where "now" falls on them, because that moves with the clock between refreshes.
+  var tideDoc = null;
+  function svg(name, attrs, text) {
+    var n = document.createElementNS('http://www.w3.org/2000/svg', name);
+    Object.keys(attrs || {}).forEach(function (k) { n.setAttribute(k, attrs[k]); });
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function heightAt(curve, t) {
+    for (var i = 1; i < curve.length; i++) {
+      if (curve[i][0] >= t) { var a = curve[i - 1], b = curve[i]; return a[1] + (b[1] - a[1]) * (t - a[0]) / (b[0] - a[0]); }
+    }
+    return null;
+  }
+  function span(seconds) {
+    var m = Math.round(seconds / 60);
+    return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '');
+  }
   function renderTides(t) {
-    var box = $('tides');
+    if (t) tideDoc = t;
+    drawTides();
+  }
+  function drawTides() {
+    var t = tideDoc, box = $('tides');
     box.textContent = '';
-    if (!t || !t.events) { if (t && t.error) { box.appendChild(el('h2', '', 'Tides')); box.appendChild(el('div', 'note', t.error)); } return; }
-    box.appendChild(el('h2', '', t.label + ' tides' + (t.station ? ' · ' + t.station : '')));
-    var list = el('div', 'tide-list');
-    t.events.forEach(function (ev) {
-      var c = el('div', 'tide ' + ev.kind.toLowerCase());
-      c.appendChild(el('b', '', ev.kind));
-      c.appendChild(el('span', '', ev.time));
-      c.appendChild(el('i', '', (ev.day === 'Today' ? '' : ev.day + ' · ') + ev.height_m + ' m'));
-      list.appendChild(c);
+    if (!t || !t.curve || !t.marks) { if (t && t.error) { box.appendChild(el('h2', '', 'Tides')); box.appendChild(el('div', 'note', t.error)); } return; }
+    var now = Date.now() / 1000, from = now - 3 * 3600, to = now + 21 * 3600;
+    var pts = t.curve.filter(function (p) { return p[0] >= from - 900 && p[0] <= to + 900; });
+    var level = heightAt(t.curve, now);
+    var next = t.marks.filter(function (m) { return m.epoch > now; })[0];
+    box.appendChild(el('h2', '', t.label + ' tides' + (t.station ? ' · ' + t.station : '') + ' · ' + t.timezone_note));
+    if (pts.length < 8 || level == null || !next) { box.appendChild(el('div', 'note', 'Tide predictions are out of date' + staleNote(t))); return; }
+
+    var head = el('div', 'tide-head');
+    head.appendChild(el('strong', '', (next.kind === 'High' ? 'Rising' : 'Falling') + ' · ' + level.toFixed(1) + ' m'));
+    head.appendChild(el('span', '', next.kind + ' tide at ' + next.time + ', in ' + span(next.epoch - now)));
+    box.appendChild(head);
+
+    var W = 620, H = 124, top = 40, base = 104, max = 0, min = 1e9;
+    pts.forEach(function (p) { if (p[1] > max) max = p[1]; if (p[1] < min) min = p[1]; });
+    function x(s) { return Math.max(0, Math.min(W, (s - from) / (to - from) * W)); }
+    function y(m) { return base - (m - min) / (max - min || 1) * (base - top); }
+    var g = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H, 'class': 'tide-chart' });
+    var line = pts.map(function (p, i) { return (i ? 'L' : 'M') + x(p[0]).toFixed(1) + ' ' + y(p[1]).toFixed(1); }).join(' ');
+    g.appendChild(svg('path', { d: line + ' L' + x(pts[pts.length - 1][0]).toFixed(1) + ' ' + (H - 2) + ' L' + x(pts[0][0]).toFixed(1) + ' ' + (H - 2) + ' Z', 'class': 'water' }));
+    g.appendChild(svg('path', { d: line, 'class': 'surface' }));
+    t.marks.forEach(function (m) {
+      if (m.epoch < from + 1800 || m.epoch > to - 1800) return;
+      var mx = x(m.epoch), my = y(m.height_m), high = m.kind === 'High';
+      var anchor = mx < 70 ? 'start' : mx > W - 70 ? 'end' : 'middle';
+      g.appendChild(svg('circle', { cx: mx, cy: my, r: 4, 'class': 'turn' + (m.past ? ' past' : '') }));
+      g.appendChild(svg('text', { x: mx, y: high ? my - 24 : my - 34, 'text-anchor': anchor, 'class': 'turn-time' + (m.past ? ' past' : '') }, m.time));
+      g.appendChild(svg('text', { x: mx, y: high ? my - 8 : my - 17, 'text-anchor': anchor, 'class': 'turn-height' + (high ? '' : ' low') }, m.height_m + ' m'));
     });
-    box.appendChild(list);
-    box.appendChild(el('div', 'tide-note', t.timezone_note + staleNote(t)));
+    var nx = x(now), ny = y(level);
+    g.appendChild(svg('line', { x1: nx, x2: nx, y1: ny, y2: H - 2, 'class': 'now-line' }));
+    g.appendChild(svg('circle', { cx: nx, cy: ny, r: 7, 'class': 'now-dot' }));
+    box.appendChild(g);
+    if (staleNote(t)) box.appendChild(el('div', 'tide-note', 'Tides' + staleNote(t).replace(' · ', ' ')));
   }
 
   function renderCalendar(c) {
@@ -262,6 +308,7 @@
   });
 
   tick(); setInterval(tick, 5000);
+  setInterval(drawTides, 60000);
   loadData(); setInterval(loadData, 60000);
   loadContinue(); setInterval(loadContinue, 60000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) { loadData(); loadContinue(); } });

@@ -186,18 +186,28 @@ def resolve_tides():
     pts = sorted((dt.datetime.fromisoformat(r["eventDate"].replace("Z", "+00:00")), float(r["value"])) for r in rows)
     if len(pts) < 2:
         raise RuntimeError("tide service returned %d predictions" % len(pts))
-    out, today = [], dt.datetime.now(tz).date()
+    # Every turn of the tide in the fetched window, past ones included, so the page can draw
+    # the curve around "now"; `events` stays the upcoming ones only.
+    marks, today = [], dt.datetime.now(tz).date()
     for i, (when, height) in enumerate(pts):
         other = pts[i - 1][1] if i else pts[i + 1][1]
-        if when <= utc:
-            continue
         local = when.astimezone(tz)
         d = local.date()
-        out.append({"kind": "High" if height > other else "Low", "height_m": round(height, 1),
-                    "time": local.strftime("%-I:%M %p").lower(), "at": local.isoformat(),
-                    "day": "Today" if d == today else local.strftime("%a")})
+        marks.append({"kind": "High" if height > other else "Low", "height_m": round(height, 1),
+                      "time": local.strftime("%-I:%M %p").lower(), "at": local.isoformat(),
+                      "epoch": int(when.timestamp()), "past": when <= utc,
+                      "day": "Today" if d == today else local.strftime("%a")})
+    # Predicted height every 15 minutes, 6 h back to 30 h ahead: [seconds since 1970, metres].
+    series = http_json("https://api-iwls.dfo-mpo.gc.ca/api/v1/stations/%s/data?time-series-code=wlp&from=%s&to=%s"
+                       "&resolution=FIFTEEN_MINUTES"
+                       % (t["station_id"], (utc - dt.timedelta(hours=6)).strftime(fmt),
+                          (utc + dt.timedelta(hours=30)).strftime(fmt)), timeout=20)
+    curve = sorted([int(dt.datetime.fromisoformat(r["eventDate"].replace("Z", "+00:00")).timestamp()),
+                    round(float(r["value"]), 2)] for r in series)
+    if len(curve) < 100:
+        raise RuntimeError("tide service returned %d curve points" % len(curve))
     return {"label": t["label"], "station": t["station_name"], "timezone_note": "Atlantic time",
-            "events": out[:t["count"]]}
+            "events": [m for m in marks if not m["past"]][:t["count"]], "marks": marks, "curve": curve}
 
 
 def resolve_shortcuts():
