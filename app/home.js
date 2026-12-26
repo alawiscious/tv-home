@@ -125,7 +125,29 @@
   }
 
   // One place decides what an empty row says: nothing to resume, or the list could not be read.
+  // The helper keeps running across launches, so a newer published copy has to be swapped in.
+  // The version lives in one place: the helper's own file.
+  var helperNote = '';
+  function checkHelper() {
+    if (PREVIEW) return;
+    Promise.all([
+      fetch('../service/service.js', { cache: 'no-store' }).then(function (r) { return r.text(); }),
+      getJson(SERVICE + '/ping')
+    ]).then(function (got) {
+      var m = /var VERSION = (\d+);/.exec(got[0]);
+      if (!m || Number(m[1]) === got[1].version) return;
+      return getJson(SERVICE + '/reload').then(function (r) {
+        if (!r.ok) throw new Error(r.error || 'no reload');
+        setTimeout(function () { lastKeys.cw = null; loadContinue(); loadData(); }, 4000);
+      }).catch(function () {
+        helperNote = 'An update is waiting. Restart the TV once to finish it: hold the power button until the Samsung logo appears.';
+        lastKeys.cw = null; loadContinue();
+      });
+    }).catch(function () { /* helper or module file not reachable; the rows say so */ });
+  }
+
   function emptyContinue(sources) {
+    if (helperNote) return helperNote;
     if (!sources) return 'Home helper is not answering, so the watch list could not be read';
     var failed = sources.filter(function (s) { return !s.ok; });
     var names = sources.map(function (s) { return s.name; }).join(', ');
@@ -244,4 +266,5 @@
   loadContinue(); setInterval(loadContinue, 60000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) { loadData(); loadContinue(); } });
   connect();
+  checkHelper();
 })();

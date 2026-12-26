@@ -1,7 +1,9 @@
 // TV Home helper. Runs on the TV inside TizenBrew's Node sandbox, which has the `tizen`
 // object the page lacks. Rules there: ES5 only, Node built-in modules only.
 //
-//   GET /ping            -> {ok, tizen}
+//   GET /ping            -> {ok, tizen, version}
+//   GET /reload          -> replace this helper with the published copy (TizenBrew itself only
+//                           starts a helper once, and keeps it until the TV is fully restarted)
 //   GET /data            -> the household document from the home server (calendar, weather, ...)
 //   GET /continue        -> {items: [...], sources: [{name, ok, detail}]}  Samsung's own
 //                           continue-watching records, and what each app's lookup answered
@@ -12,7 +14,9 @@
 var http = require('http');
 var url = require('url');
 
+var VERSION = 2; // raise on every change to this file; the page compares it with /ping
 var PORT = 8198;
+var SELF = 'https://cdn.jsdelivr.net/gh/alawiscious/tv-home/service/service.js';
 var HOME_SERVER = 'http://192.168.1.84:8776/home.json';
 var FEED = 'http://127.0.0.1:9013/?module=EBHelper&func=GetItems';
 // Store IDs key Samsung's feed; app IDs are what gets launched (IDs as listed by the
@@ -111,7 +115,7 @@ function launchFirst(ids, control, cb) {
 
 function send(req, res, status, body) {
   var origin = req.headers.origin || '';
-  var h = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+  var h = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Connection': 'close' };
   // Only pages served from the TV itself (TizenBrew) may read answers; a web page on the internet may not.
   if (!origin || origin === 'null' || /^(https?|file):\/\/(127\.0\.0\.1|localhost)?(:\d+)?$/.test(origin)) h['Access-Control-Allow-Origin'] = origin || '*';
   else diag.origins[origin] = (diag.origins[origin] || 0) + 1;
@@ -119,15 +123,44 @@ function send(req, res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-http.createServer(function (req, res) {
+function getText(target, cb) {
+  var done = false;
+  function finish(err, text) { if (!done) { done = true; cb(err, text); } }
+  var r = require(/^https:/.test(target) ? 'https' : 'http').get(target, function (res) {
+    var d = '';
+    res.setEncoding('utf8');
+    res.on('data', function (c) { d += c; });
+    res.on('end', function () { res.statusCode === 200 ? finish(null, d) : finish(new Error('HTTP ' + res.statusCode)); });
+  });
+  r.on('error', finish);
+  r.setTimeout(10000, function () { r.abort(); finish(new Error('timeout')); });
+}
+
+// Fetch the published helper and, if it is a different version, hand the port over to it.
+function reload(cb) {
+  getText(SELF + '?t=' + Date.now(), function (err, script) {
+    if (err) return cb(err);
+    var m = /var VERSION = (\d+);/.exec(script);
+    if (!m) return cb(new Error('published helper has no version'));
+    if (Number(m[1]) === VERSION) return cb(new Error('already current (version ' + VERSION + ')'));
+    var start;
+    try { start = new Function('require', 'tizen', script); } catch (e) { return cb(new Error('published helper does not parse: ' + e.message)); }
+    cb(null);
+    server.close();
+    setTimeout(function () { try { start(require, typeof tizen === 'undefined' ? undefined : tizen); } catch (e) { /* nothing left to report to */ } }, 300);
+  });
+}
+
+var server = http.createServer(function (req, res) {
   var q = url.parse(req.url, true), p = q.pathname;
   function reply(err) { send(req, res, 200, err ? { ok: false, error: String(err.message || err) } : { ok: true }); }
   if (req.method !== 'GET') return send(req, res, 405, { error: 'GET only' });
-  if (p === '/ping') return send(req, res, 200, { ok: true, tizen: !!hasTizen() });
+  if (p === '/ping') return send(req, res, 200, { ok: true, tizen: !!hasTizen(), version: VERSION });
+  if (p === '/reload') return reload(reply);
   if (p === '/diag') return send(req, res, 200, diag);
   if (p === '/data') {
     // The helper's own findings ride along so they land in the home server's request log.
-    var report = '?tizen=' + (hasTizen() ? 1 : 0) + '&feed=' + encodeURIComponent(JSON.stringify(diag.feed).slice(0, 1500));
+    var report = '?helper=' + VERSION + '&tizen=' + (hasTizen() ? 1 : 0) + '&feed=' + encodeURIComponent(JSON.stringify(diag.feed).slice(0, 1500));
     return getJson(HOME_SERVER + report, null, 8000, function (err, doc) {
       diag.data = err ? err.message : 'ok';
       send(req, res, err ? 502 : 200, err ? { error: 'home server: ' + err.message } : doc);
@@ -156,4 +189,9 @@ http.createServer(function (req, res) {
     return launchFirst(APPS[t.app].ids, control, reply);
   }
   send(req, res, 404, { error: 'no route' });
-}).on('error', function () {}).listen(PORT, '127.0.0.1');
+});
+// The port can still be held for a moment by the copy this one replaces.
+var attempts = 0;
+server.on('error', function () { if (++attempts < 20) setTimeout(listen, 500); });
+function listen() { server.listen(PORT, '127.0.0.1'); }
+listen();
