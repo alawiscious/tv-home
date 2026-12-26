@@ -177,7 +177,7 @@
   function checkHelper() {
     if (PREVIEW) return;
     Promise.all([
-      fetch('../service/service.js', { cache: 'no-store' }).then(function (r) { return r.text(); }),
+      fetch(window.HOME_BASE + '/service/service.js', { cache: 'no-store' }).then(function (r) { return r.text(); }),
       getJson(SERVICE + '/ping')
     ]).then(function (got) {
       var m = /var VERSION = (\d+);/.exec(got[0]);

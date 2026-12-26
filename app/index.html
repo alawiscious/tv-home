@@ -3,7 +3,6 @@
 <head>
   <meta charset="utf-8">
   <title>Home</title>
-  <link rel="stylesheet" href="home.css">
 </head>
 <body>
   <div id="stage">
@@ -35,6 +34,25 @@
     <footer id="adguard"></footer>
     <div id="toast"></div>
   </div>
-  <script src="home.js"></script>
+  <script>
+    // This file is the only part the TV takes from the public CDN, and it never needs to change:
+    // the screen itself (home.js, home.css) is served by the home server on the Mini, so an
+    // edit there shows up on the next launch.
+    (function () {
+      var preview = /[?&]preview=([^&]+)/.exec(location.search);
+      var base = window.HOME_BASE = preview ? decodeURIComponent(preview[1]) : 'http://192.168.1.84:8776';
+      var stamp = '?t=' + Date.now();
+      var css = document.createElement('link');
+      css.rel = 'stylesheet'; css.href = base + '/app/home.css' + stamp;
+      document.head.appendChild(css);
+      var js = document.createElement('script');
+      js.src = base + '/app/home.js' + stamp;
+      js.onerror = function () {
+        document.body.style.cssText = 'background:#000;color:#fff;font:36px sans-serif;padding:120px';
+        document.body.textContent = 'Home could not load: the home server on the Mini (' + base + ') is not answering.';
+      };
+      document.body.appendChild(js);
+    })();
+  </script>
 </body>
 </html>

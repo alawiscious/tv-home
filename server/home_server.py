@@ -273,6 +273,11 @@ def document():
     return doc
 
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STATIC = {"/app/home.js": "application/javascript; charset=utf-8", "/app/home.css": "text/css; charset=utf-8",
+          "/service/service.js": "application/javascript; charset=utf-8"}
+
+
 class Handler(BaseHTTPRequestHandler):
     allowed = set()
 
@@ -290,6 +295,11 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps({k: {"ok": v.get("ok"), "updated": v.get("updated"), "error": v.get("error")}
                                for k, v in doc.items() if isinstance(v, dict)}).encode()
             ctype = "application/json"
+        elif path in STATIC:
+            # The screen's own code, read fresh each time so an edit is live on the next launch.
+            with open(os.path.join(ROOT, path.lstrip("/")), "rb") as fh:
+                body = fh.read()
+            ctype = STATIC[path]
         else:
             self.send_response(404); self.end_headers(); return
         self.send_response(200)

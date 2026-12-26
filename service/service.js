@@ -14,9 +14,9 @@
 var http = require('http');
 var url = require('url');
 
-var VERSION = 2; // raise on every change to this file; the page compares it with /ping
+var VERSION = 3; // raise on every change to this file; the page compares it with /ping
 var PORT = 8198;
-var SELF = 'https://cdn.jsdelivr.net/gh/alawiscious/tv-home/service/service.js';
+var SELF = 'http://192.168.1.84:8776/service/service.js'; // the home server's copy; the CDN's lags for hours
 var HOME_SERVER = 'http://192.168.1.84:8776/home.json';
 var FEED = 'http://127.0.0.1:9013/?module=EBHelper&func=GetItems';
 // Store IDs key Samsung's feed; app IDs are what gets launched (IDs as listed by the
