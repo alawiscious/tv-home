@@ -3,7 +3,8 @@
 //
 //   GET /ping            -> {ok, tizen}
 //   GET /data            -> the household document from the home server (calendar, weather, ...)
-//   GET /continue        -> {items: [...]}  Samsung's own continue-watching records
+//   GET /continue        -> {items: [...], sources: [{name, ok, detail}]}  Samsung's own
+//                           continue-watching records, and what each app's lookup answered
 //   GET /open?key=K      -> resume one of those records in its app
 //   GET /apps            -> installed apps
 //   GET /launch?id=ID    -> open an app
@@ -47,13 +48,15 @@ function getJson(target, headers, timeout, cb) {
 }
 
 function feedFor(appKey, cb) {
-  var app = APPS[appKey], tried = 0;
+  var app = APPS[appKey], tried = 0, answers = [], anyList = false;
+  function status() { return { name: app.name, ok: anyList, detail: answers.join('; ') }; }
   function next() {
-    if (tried >= app.store.length) return cb([]);
+    if (tried >= app.store.length) return cb([], status());
     var storeId = app.store[tried++];
     getJson(FEED + '&_k=' + Math.floor(Math.random() * 1e9), { app_id: storeId }, 4000, function (err, records) {
       diag.feed[app.name + ' ' + storeId] = err ? err.message : Array.isArray(records) ? records.length + ' records' : 'not a list';
-      if (err || !Array.isArray(records)) return next();
+      if (err || !Array.isArray(records)) { answers.push(err ? err.message : 'unexpected answer'); return next(); }
+      anyList = true;
       var seen = {}, out = [];
       records.slice(0, 100).forEach(function (r) {
         if (!r || typeof r !== 'object' || String(r.app_id) !== storeId) return;
@@ -72,20 +75,23 @@ function feedFor(appKey, cb) {
           ts: ts, image: webUrl(r.background_url) || webUrl(r.thumbnail_url) || webUrl(r.image_url)
         });
       });
+      answers.push(records.length + ' listed, ' + out.length + ' usable');
+      diag.feed[app.name + ' ' + storeId] += ', ' + out.length + ' usable';
       if (!out.length && tried < app.store.length) return next();
-      cb(out);
+      cb(out, status());
     });
   }
   next();
 }
 
 function continueWatching(cb) {
-  var keys = Object.keys(APPS), left = keys.length, all = [];
+  var keys = Object.keys(APPS), left = keys.length, all = [], sources = [];
   payloads = {};
   keys.forEach(function (k) {
-    feedFor(k, function (items) {
+    feedFor(k, function (items, source) {
       all = all.concat(items);
-      if (--left === 0) { all.sort(function (a, b) { return b.ts - a.ts; }); cb(all); }
+      sources[keys.indexOf(k)] = source;
+      if (--left === 0) { all.sort(function (a, b) { return b.ts - a.ts; }); cb(all, sources); }
     });
   });
 }
@@ -120,12 +126,14 @@ http.createServer(function (req, res) {
   if (p === '/ping') return send(req, res, 200, { ok: true, tizen: !!hasTizen() });
   if (p === '/diag') return send(req, res, 200, diag);
   if (p === '/data') {
-    return getJson(HOME_SERVER, null, 8000, function (err, doc) {
+    // The helper's own findings ride along so they land in the home server's request log.
+    var report = '?tizen=' + (hasTizen() ? 1 : 0) + '&feed=' + encodeURIComponent(JSON.stringify(diag.feed).slice(0, 1500));
+    return getJson(HOME_SERVER + report, null, 8000, function (err, doc) {
       diag.data = err ? err.message : 'ok';
       send(req, res, err ? 502 : 200, err ? { error: 'home server: ' + err.message } : doc);
     });
   }
-  if (p === '/continue') return continueWatching(function (items) { send(req, res, 200, { items: items }); });
+  if (p === '/continue') return continueWatching(function (items, sources) { send(req, res, 200, { items: items, sources: sources }); });
   if (!hasTizen()) return send(req, res, 503, { ok: false, error: 'tizen API not available' });
   if (p === '/apps') {
     try {

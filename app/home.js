@@ -124,7 +124,16 @@
     box.scrollLeft = Math.max(0, node.offsetLeft - box.offsetLeft - (box.clientWidth - node.offsetWidth) / 2);
   }
 
-  function renderContinue(items, sample) {
+  // One place decides what an empty row says: nothing to resume, or the list could not be read.
+  function emptyContinue(sources) {
+    if (!sources) return 'Home helper is not answering, so the watch list could not be read';
+    var failed = sources.filter(function (s) { return !s.ok; });
+    var names = sources.map(function (s) { return s.name; }).join(', ');
+    if (!failed.length) return 'Nothing in progress on ' + names;
+    return "The TV's watch list could not be read for " + failed.map(function (s) { return s.name + ' (' + s.detail + ')'; }).join(' · ');
+  }
+
+  function renderContinue(items, sample, sources) {
     setRow(0, 'continue', items.slice(0, 12).map(function (it) {
       var node = el('div', 'tile card'), art = el('div', 'art');
       if (it.image) art.style.backgroundImage = 'url("' + String(it.image).replace(/["\\\n]/g, '') + '")';
@@ -142,7 +151,7 @@
         if (sample) return toast('Sample tile: nothing to open in preview');
         getJson(SERVICE + '/open?key=' + encodeURIComponent(it.key)).then(function (r) { if (!r.ok) toast('Could not resume ' + it.title + ': ' + (r.error || '')); }).catch(function () { toast('Home helper is not answering'); });
       } };
-    }), 'Nothing in progress on Netflix, Prime Video or YouTube');
+    }), emptyContinue(sources));
   }
 
   function openShortcut(s) {
@@ -191,11 +200,11 @@
     { source: 'YouTube', title: 'Sample video', sub: '', percent: 12, minutes_left: 18 }
   ];
   function loadContinue() {
-    if (PREVIEW) return renderContinue(SAMPLE, true);
+    if (PREVIEW) return renderContinue(SAMPLE, true, []);
     getJson(SERVICE + '/continue').then(function (r) {
-      var sig = JSON.stringify((r.items || []).map(function (i) { return [i.title, i.sub, i.percent]; }));
-      if (sig !== lastKeys.cw) { lastKeys.cw = sig; renderContinue(r.items || [], false); }
-    }).catch(function () { if (!rows[0]) renderContinue([], false); });
+      var sig = JSON.stringify([(r.items || []).map(function (i) { return [i.title, i.sub, i.percent]; }), r.sources]);
+      if (sig !== lastKeys.cw) { lastKeys.cw = sig; renderContinue(r.items || [], false, r.sources || []); }
+    }).catch(function () { if (!rows[0] || !rows[0].tiles.length) { lastKeys.cw = null; renderContinue([], false, null); } });
   }
 
   function connect() {
