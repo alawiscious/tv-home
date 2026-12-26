@@ -258,7 +258,9 @@ def loop():
                 pass
         for name, (_, ttl) in SECTIONS.items():
             with _lock:
-                due = name not in _busy and time.time() - _cache.get(name, {}).get("_at", 0) >= ttl
+                last = _cache.get(name, {})
+                wait = ttl if last.get("ok", True) else min(ttl, 120)  # a failed source is retried sooner
+                due = name not in _busy and time.time() - last.get("_at", 0) >= wait
                 if due:
                     _busy.add(name)
             if due:
