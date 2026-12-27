@@ -14,7 +14,7 @@
 var http = require('http');
 var url = require('url');
 
-var VERSION = 3; // raise on every change to this file; the page compares it with /ping
+var VERSION = 4; // raise on every change to this file; the page compares it with /ping
 var PORT = 8198;
 var SELF = 'http://192.168.1.84:8776/service/service.js'; // the home server's copy; the CDN's lags for hours
 var HOME_SERVER = 'http://192.168.1.84:8776/home.json';
@@ -26,7 +26,7 @@ var APPS = {
   prime: { name: 'Prime Video', ids: ['evKhCgZelL.AmazonIgnitionLauncher2', 'org.tizen.primevideo'], store: ['3201512006785', '3201910019365'] },
   youtube: { name: 'YouTube', ids: ['com.samsung.tv.cobalt-yt', '9Ur5IzDKqV.TizenYouTube'], store: ['111299001912'] }
 };
-var diag = { feed: {}, data: null, origins: {} };
+var diag = { feed: {}, data: null, origins: {}, probe: null };
 var payloads = {};
 
 function hasTizen() { return typeof tizen !== 'undefined' && tizen && tizen.application; }
@@ -95,9 +95,52 @@ function continueWatching(cb) {
     feedFor(k, function (items, source) {
       all = all.concat(items);
       sources[keys.indexOf(k)] = source;
-      if (--left === 0) { all.sort(function (a, b) { return b.ts - a.ts; }); cb(all, sources); }
+      if (--left === 0) {
+        all.sort(function (a, b) { return b.ts - a.ts; });
+        if (!diag.probe && sources.every(function (s) { return !s.ok; })) probe();
+        cb(all, sources);
+      }
     });
   });
+}
+
+// Samsung's feed is not where it is on older models. Look once for what does listen on the TV
+// itself, and ask each open port the feed question, so the report shows where (if anywhere) it lives.
+function probe() {
+  var net = require('net'), hosts = ['127.0.0.1'], open = [], port = 1024, active = 0, h = 0;
+  diag.probe = { state: 'scanning' };
+  function done() {
+    var left = open.length, answers = {};
+    if (!left) { diag.probe = { state: 'done', open: [], answers: {} }; return; }
+    open.slice(0, 60).forEach(function (o) {
+      var finished = false;
+      function fin(text) { if (finished) return; finished = true; answers[o] = text; if (--left === 0 || Object.keys(answers).length >= Math.min(open.length, 60)) diag.probe = { state: 'done', open: open, answers: answers }; }
+      var parts = o.split('|');
+      var r = http.request({ hostname: parts[0], port: Number(parts[1]), path: '/?module=EBHelper&func=GetItems', method: 'GET', headers: { app_id: '3201907018807' } }, function (res) {
+        var d = ''; res.setEncoding('utf8');
+        res.on('data', function (c) { if (d.length < 200) d += c; });
+        res.on('end', function () { fin(res.statusCode + ' ' + d.slice(0, 80).replace(/\s+/g, ' ')); });
+      });
+      r.on('error', function (e) { fin('err ' + e.message.slice(0, 40)); });
+      r.setTimeout(2500, function () { r.abort(); fin('timeout'); });
+      r.end();
+    });
+  }
+  function step() {
+    while (active < 25 && h < hosts.length) {
+      (function (host, p) {
+        active++;
+        var s = net.connect({ host: host, port: p }), over = false;
+        function end(ok) { if (over) return; over = true; s.destroy(); if (ok) open.push(host + '|' + p); active--; step(); }
+        s.setTimeout(250, function () { end(false); });
+        s.on('connect', function () { end(true); });
+        s.on('error', function () { end(false); });
+      })(hosts[h], port);
+      if (++port > 65535) { port = 1024; h++; }
+    }
+    if (h >= hosts.length && active === 0 && diag.probe.state === 'scanning') { diag.probe.state = 'asking'; done(); }
+  }
+  step();
 }
 
 function launchFirst(ids, control, cb) {
@@ -160,7 +203,7 @@ var server = http.createServer(function (req, res) {
   if (p === '/diag') return send(req, res, 200, diag);
   if (p === '/data') {
     // The helper's own findings ride along so they land in the home server's request log.
-    var report = '?helper=' + VERSION + '&tizen=' + (hasTizen() ? 1 : 0) + '&feed=' + encodeURIComponent(JSON.stringify(diag.feed).slice(0, 1500));
+    var report = '?helper=' + VERSION + '&tizen=' + (hasTizen() ? 1 : 0) + '&feed=' + encodeURIComponent(JSON.stringify(diag.feed).slice(0, 800)) + '&probe=' + encodeURIComponent(JSON.stringify(diag.probe).slice(0, 5000));
     return getJson(HOME_SERVER + report, null, 8000, function (err, doc) {
       diag.data = err ? err.message : 'ok';
       send(req, res, err ? 502 : 200, err ? { error: 'home server: ' + err.message } : doc);

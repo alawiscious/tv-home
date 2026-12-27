@@ -98,7 +98,7 @@
     head.appendChild(el('span', '', next.kind + ' tide at ' + next.time + ', in ' + span(next.epoch - now)));
     box.appendChild(head);
 
-    var W = 620, H = 124, top = 40, base = 104, max = 0, min = 1e9;
+    var W = 620, H = 112, top = 38, base = 94, max = 0, min = 1e9;
     pts.forEach(function (p) { if (p[1] > max) max = p[1]; if (p[1] < min) min = p[1]; });
     function x(s) { return Math.max(0, Math.min(W, (s - from) / (to - from) * W)); }
     function y(m) { return base - (m - min) / (max - min || 1) * (base - top); }
@@ -198,7 +198,10 @@
     var failed = sources.filter(function (s) { return !s.ok; });
     var names = sources.map(function (s) { return s.name; }).join(', ');
     if (!failed.length) return 'Nothing in progress on ' + names;
-    return "The TV's watch list could not be read for " + failed.map(function (s) { return s.name + ' (' + s.detail + ')'; }).join(' · ');
+    var why = failed.map(function (s) { return s.detail.split('; ')[0]; }).filter(function (d, i, all) { return all.indexOf(d) === i; });
+    var refused = why.length === 1 && /ECONNREFUSED/.test(why[0]);
+    if (failed.length === sources.length) return refused ? 'This TV is not sharing its watch list with Home yet' : "The TV's watch list could not be read (" + why.join(', ') + ')';
+    return 'Nothing in progress · could not read ' + failed.map(function (s) { return s.name; }).join(', ');
   }
 
   function renderContinue(items, sample, sources) {
@@ -256,6 +259,10 @@
   function loadData() {
     getJson(PREVIEW ? PREVIEW + '/home.json' : SERVICE + '/data').then(function (doc) {
       if (doc.error) throw new Error(doc.error);
+      // The home server stamps its copy of this screen; a new stamp means reload to pick it up.
+      if (doc.app && lastKeys.app && doc.app !== lastKeys.app) return location.reload();
+      lastKeys.app = doc.app;
+      checkHelper();
       renderWeather(doc.weather); renderTides(doc.tides); renderCalendar(doc.calendar); renderAdguard(doc.adguard); renderShortcuts(doc.shortcuts);
     }).catch(function (e) {
       if (!lastKeys.loaded) { renderCalendar({ error: 'home server unreachable (' + e.message + ')' }); renderWeather(null); renderAdguard(null); }

@@ -272,12 +272,18 @@ def document():
     with _lock:
         doc = {k: {a: b for a, b in v.items() if a != "_at"} for k, v in _cache.items()}
     doc["generated"] = now().isoformat(timespec="seconds")
+    doc["app"] = app_stamp()
     return doc
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC = {"/app/home.js": "application/javascript; charset=utf-8", "/app/home.css": "text/css; charset=utf-8",
           "/service/service.js": "application/javascript; charset=utf-8"}
+
+
+def app_stamp():
+    """Changes whenever the screen's own files do; the page reloads itself when it sees a new one."""
+    return "-".join(str(int(os.path.getmtime(os.path.join(ROOT, p.lstrip("/"))))) for p in ("/app/home.js", "/app/home.css"))
 
 
 class Handler(BaseHTTPRequestHandler):
